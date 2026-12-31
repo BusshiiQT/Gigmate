@@ -11,6 +11,10 @@ export default function AuthGate({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     let mounted = true;
+    // Expired or already-used email links come back with the error in the hash.
+    const signInPath = window.location.hash.includes("error=")
+      ? "/signin?error=link"
+      : "/signin";
 
     // Initial session check
     supabase.auth.getSession().then(({ data }) => {
@@ -18,7 +22,7 @@ export default function AuthGate({ children }: { children: React.ReactNode }) {
       if (data.session) {
         setAuthed(true);
       } else {
-        router.replace("/signin");
+        router.replace(signInPath);
       }
       setLoading(false);
     });
@@ -31,7 +35,7 @@ export default function AuthGate({ children }: { children: React.ReactNode }) {
           setAuthed(true);
         } else {
           setAuthed(false);
-          router.replace("/signin");
+          router.replace(signInPath);
         }
       }
     );

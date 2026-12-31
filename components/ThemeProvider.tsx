@@ -13,24 +13,29 @@ export function useTheme() {
   return ctx;
 }
 
-export function ThemeProvider({ children }: { children: React.ReactNode }) {
-  const [theme, setThemeState] = React.useState<Theme>("light");
+// The class on <html> is the source of truth. The inline script in the root
+// layout sets it before first paint, so dark-mode visitors see no white flash.
+const listeners = new Set<() => void>();
 
-  React.useEffect(() => {
-    const saved = (localStorage.getItem("theme") as Theme) || null;
-    const prefersDark =
-      window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches;
-    const next = saved ?? (prefersDark ? "dark" : "light");
-    setThemeState(next);
-    document.documentElement.classList.toggle("dark", next === "dark");
-  }, []);
-
-  const setTheme = (t: Theme) => {
-    setThemeState(t);
-    localStorage.setItem("theme", t);
-    document.documentElement.classList.toggle("dark", t === "dark");
+function subscribe(listener: () => void) {
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
   };
+}
 
+const getTheme = (): Theme =>
+  document.documentElement.classList.contains("dark") ? "dark" : "light";
+const getServerTheme = (): Theme => "light";
+
+function setTheme(theme: Theme) {
+  localStorage.setItem("theme", theme);
+  document.documentElement.classList.toggle("dark", theme === "dark");
+  listeners.forEach((listener) => listener());
+}
+
+export function ThemeProvider({ children }: { children: React.ReactNode }) {
+  const theme = React.useSyncExternalStore(subscribe, getTheme, getServerTheme);
   const toggle = () => setTheme(theme === "dark" ? "light" : "dark");
 
   return (

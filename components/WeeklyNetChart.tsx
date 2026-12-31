@@ -4,41 +4,69 @@ import { useMemo } from "react";
 import {
   Bar,
   BarChart,
+  CartesianGrid,
   ResponsiveContainer,
   Tooltip,
   XAxis,
   YAxis,
+  type TooltipContentProps,
 } from "recharts";
+import { addDays, format } from "date-fns";
 import type { EntryRow, SettingsRow } from "@/lib/types";
 import {
-  durationHours,
-  mileageDeductionCents,
-  taxEstimateCents,
-  netProfitCents,
-} from "@/lib/utils";
+  aggregateCalculations,
+  calculateEntry,
+  type EntryCalculation,
+} from "@/lib/finance";
 import {
-  addDays,
-  format,
-  parseISO,
-  startOfMonth,
-  startOfWeek,
-  subMonths,
-  subWeeks,
-} from "date-fns";
+  getLocalDateKey,
+  getLocalMonthKey,
+  getLocalMonthRange,
+  getLocalWeekRange,
+  getStartOfLocalWeek,
+  isInHalfOpenRange,
+  type DateRange,
+} from "@/lib/datetime";
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from "@/components/ui/card";
 
 export type ChartMode = "day" | "week" | "month";
 
+export type ChartEntry = Pick<
+  EntryRow,
+  | "started_at"
+  | "ended_at"
+  | "gross_cents"
+  | "tips_cents"
+  | "miles"
+  | "fuel_cost_cents"
+>;
+
 interface WeeklyNetChartProps {
-  entries: EntryRow[];
+  chartEntries: ChartEntry[];
+  unavailable: boolean;
   settings: SettingsRow;
   mode: ChartMode;
+  onModeChange: (mode: ChartMode) => void;
 }
+
+type PendingBucket = {
+  key: string;
+  date: Date;
+  label: string;
+  calculations: EntryCalculation[];
+};
 
 type Bucket = {
   key: string;
   date: Date;
   label: string;
-  net_cents: number;
+  estimated_take_home_cents: number;
   hours: number;
 };
 
@@ -51,204 +79,239 @@ function formatMoney(cents: number) {
   });
 }
 
-export default function WeeklyNetChart({
-  entries,
-  settings,
-  mode,
-}: WeeklyNetChartProps) {
-  const data = useMemo(() => {
-    if (!entries.length) return [] as Bucket[];
+function TakeHomeTooltip({
+  active,
+  label,
+  payload,
+}: TooltipContentProps) {
+  if (!active || !payload?.length) return null;
 
-    const now = new Date();
-    const buckets = new Map<string, Bucket>();
-
-    if (mode === "day") {
-      // DAILY: always show current week (Mon–Sun), including empty days.
-      const weekStart = startOfWeek(now, { weekStartsOn: 1 });
-
-      for (let i = 0; i < 7; i++) {
-        const d = addDays(weekStart, i);
-        const key = d.toISOString().slice(0, 10);
-        buckets.set(key, {
-          key,
-          date: d,
-          label: format(d, "EEE d"),
-          net_cents: 0,
-          hours: 0,
-        });
-      }
-
-      for (const e of entries) {
-        const started = parseISO(e.started_at);
-        const bucketDate = new Date(
-          started.getFullYear(),
-          started.getMonth(),
-          started.getDate()
-        );
-        const key = bucketDate.toISOString().slice(0, 10);
-        const bucket = buckets.get(key);
-        if (!bucket) continue; // outside this week
-
-        const miles = Number(e.miles || 0);
-        const mileageDeduction = mileageDeductionCents(
-          miles,
-          settings.mileage_rate_cents
-        );
-        const tax = taxEstimateCents(
-          e.gross_cents,
-          mileageDeduction,
-          e.fuel_cost_cents,
-          settings.tax_rate_bps
-        );
-        const net = netProfitCents(e.gross_cents, e.fuel_cost_cents, tax);
-        const hours = durationHours(e.started_at, e.ended_at);
-
-        bucket.net_cents += net;
-        bucket.hours += hours;
-      }
-
-      return Array.from(buckets.values());
-    }
-
-    const addToBucket = (bucketDate: Date, entry: EntryRow) => {
-      const key = bucketDate.toISOString().slice(0, 10);
-      if (!buckets.has(key)) {
-        const label =
-          mode === "week"
-            ? `${format(bucketDate, "MMM d")}–${format(
-                addDays(bucketDate, 6),
-                "MMM d"
-              )}`
-            : format(bucketDate, "MMM yyyy");
-
-        buckets.set(key, {
-          key,
-          date: bucketDate,
-          label,
-          net_cents: 0,
-          hours: 0,
-        });
-      }
-
-      const bucket = buckets.get(key)!;
-
-      const miles = Number(entry.miles || 0);
-      const mileageDeduction = mileageDeductionCents(
-        miles,
-        settings.mileage_rate_cents
-      );
-      const tax = taxEstimateCents(
-        entry.gross_cents,
-        mileageDeduction,
-        entry.fuel_cost_cents,
-        settings.tax_rate_bps
-      );
-      const net = netProfitCents(
-        entry.gross_cents,
-        entry.fuel_cost_cents,
-        tax
-      );
-      const hours = durationHours(entry.started_at, entry.ended_at);
-
-      bucket.net_cents += net;
-      bucket.hours += hours;
-    };
-
-    if (mode === "week") {
-      // WEEKLY: last 8 weeks
-      const cutoff = subWeeks(now, 7);
-      for (const e of entries) {
-        const started = parseISO(e.started_at);
-        if (started < cutoff) continue;
-        const bucketDate = startOfWeek(started, { weekStartsOn: 1 });
-        addToBucket(bucketDate, e);
-      }
-    } else {
-      // MONTHLY: last 12 months
-      const cutoff = subMonths(now, 11);
-      for (const e of entries) {
-        const started = parseISO(e.started_at);
-        if (started < cutoff) continue;
-        const bucketDate = startOfMonth(started);
-        addToBucket(bucketDate, e);
-      }
-    }
-
-    return Array.from(buckets.values()).sort(
-      (a, b) => a.date.getTime() - b.date.getTime()
-    );
-  }, [entries, settings, mode]);
-
-  if (!data.length) {
-    return (
-      <section className="rounded-3xl border bg-slate-100/90 p-4 text-sm text-slate-700 shadow-sm dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 sm:p-5">
-        No data yet for this view. Add some entries or adjust your filters.
-      </section>
-    );
-  }
+  const value = payload[0]?.value;
+  if (typeof value !== "number") return null;
 
   return (
-    <section className="rounded-3xl border bg-slate-100/90 p-4 shadow-sm backdrop-blur dark:border-slate-700 dark:bg-slate-900 sm:p-5">
-      <div className="mb-3 flex items-center justify-between gap-2">
-        <div>
-          <p className="text-sm font-semibold text-slate-900 dark:text-slate-50">
-            Net profit over time
-          </p>
-          <p className="text-xs text-slate-600 dark:text-slate-300">
-            Bars show net after fuel, mileage, and your tax settings.
-          </p>
-        </div>
-      </div>
+    <div className="rounded-md border border-border bg-popover px-2.5 py-2 text-xs text-popover-foreground shadow-md">
+      <p className="mb-1 font-medium">{String(label)}</p>
+      <p className="text-muted-foreground">Estimated take-home</p>
+      <p className="font-semibold tabular-nums">{formatMoney(value)}</p>
+    </div>
+  );
+}
 
-      <div className="h-64">
-        <ResponsiveContainer width="100%" height="100%">
-          <BarChart
-            data={data}
-            margin={{ top: 10, right: 16, left: 0, bottom: 4 }}
-            barSize={32}          // ⬅️ fixed bar width
-            barCategoryGap={24}   // ⬅️ spacing between bars
+function calculateChartEntry(entry: ChartEntry, settings: SettingsRow) {
+  return calculateEntry({
+    grossCents: entry.gross_cents,
+    tipsCents: entry.tips_cents,
+    fuelCostCents: entry.fuel_cost_cents,
+    miles: Number(entry.miles),
+    mileageRateCents: settings.mileage_rate_cents,
+    taxRateBps: settings.tax_rate_bps,
+    startedAtMilliseconds: new Date(entry.started_at).getTime(),
+    endedAtMilliseconds: new Date(entry.ended_at).getTime(),
+  });
+}
+
+function finalizeBuckets(buckets: Map<string, PendingBucket>): Bucket[] {
+  return Array.from(buckets.values())
+    .map((bucket) => {
+      const totals = aggregateCalculations(bucket.calculations);
+      return {
+        key: bucket.key,
+        date: bucket.date,
+        label: bucket.label,
+        estimated_take_home_cents: totals.estimatedTakeHomeCents,
+        hours: totals.workedHours,
+      };
+    })
+    .sort((a, b) => a.date.getTime() - b.date.getTime());
+}
+
+export default function WeeklyNetChart({
+  chartEntries,
+  unavailable,
+  settings,
+  mode,
+  onModeChange,
+}: WeeklyNetChartProps) {
+  const data = useMemo(() => {
+    if (!chartEntries.length) return [] as Bucket[];
+
+    const now = new Date();
+    const buckets = new Map<string, PendingBucket>();
+    let chartRange: DateRange;
+    let getBucketKey: (startedAt: Date) => string;
+
+    if (mode === "day") {
+      chartRange = getLocalWeekRange(now);
+      getBucketKey = getLocalDateKey;
+
+      for (let dayOffset = 0; dayOffset < 7; dayOffset++) {
+        const date = addDays(chartRange.startInclusive, dayOffset);
+        const key = getLocalDateKey(date);
+        buckets.set(key, {
+          key,
+          date,
+          label: format(date, "EEE d"),
+          calculations: [],
+        });
+      }
+    } else if (mode === "week") {
+      const firstWeek = getLocalWeekRange(now, -7);
+      const currentWeek = getLocalWeekRange(now);
+      chartRange = {
+        startInclusive: firstWeek.startInclusive,
+        endExclusive: currentWeek.endExclusive,
+      };
+      getBucketKey = (startedAt) =>
+        getLocalDateKey(getStartOfLocalWeek(startedAt));
+
+      for (let weekOffset = -7; weekOffset <= 0; weekOffset++) {
+        const week = getLocalWeekRange(now, weekOffset);
+        const date = week.startInclusive;
+        const key = getLocalDateKey(date);
+        buckets.set(key, {
+          key,
+          date,
+          label: `${format(date, "MMM d")}–${format(
+            addDays(date, 6),
+            "MMM d"
+          )}`,
+          calculations: [],
+        });
+      }
+    } else {
+      const firstMonth = getLocalMonthRange(now, -11);
+      const currentMonth = getLocalMonthRange(now);
+      chartRange = {
+        startInclusive: firstMonth.startInclusive,
+        endExclusive: currentMonth.endExclusive,
+      };
+      getBucketKey = getLocalMonthKey;
+
+      for (let monthOffset = -11; monthOffset <= 0; monthOffset++) {
+        const month = getLocalMonthRange(now, monthOffset);
+        const date = month.startInclusive;
+        const key = getLocalMonthKey(date);
+        buckets.set(key, {
+          key,
+          date,
+          label: format(date, "MMM yyyy"),
+          calculations: [],
+        });
+      }
+    }
+
+    for (const entry of chartEntries) {
+      const startedAt = new Date(entry.started_at);
+      if (!isInHalfOpenRange(startedAt, chartRange)) continue;
+
+      const bucket = buckets.get(getBucketKey(startedAt));
+      if (!bucket) continue;
+      bucket.calculations.push(calculateChartEntry(entry, settings));
+    }
+
+    return finalizeBuckets(buckets);
+  }, [chartEntries, settings, mode]);
+
+  return (
+    <Card className="min-w-0">
+      <CardHeader className="gap-4 pb-3 sm:flex-row sm:items-start sm:justify-between">
+        <div className="space-y-1.5">
+          <CardTitle>Profit trend</CardTitle>
+          <CardDescription>
+            Estimated take-home after fuel and your estimated tax reserve.
+          </CardDescription>
+        </div>
+        <div
+          className="grid shrink-0 grid-cols-3 rounded-lg border border-border bg-muted p-1"
+          role="group"
+          aria-label="Profit trend period"
+        >
+          {(["day", "week", "month"] as const).map((period) => (
+            <button
+              key={period}
+              type="button"
+              aria-pressed={mode === period}
+              onClick={() => onModeChange(period)}
+              className={`rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background sm:px-3 ${
+                mode === period
+                  ? "bg-background text-foreground shadow-sm"
+                  : "text-muted-foreground hover:text-foreground"
+              }`}
+            >
+              {period === "day"
+                ? "Daily"
+                : period === "week"
+                  ? "Weekly"
+                  : "Monthly"}
+            </button>
+          ))}
+        </div>
+      </CardHeader>
+
+      <CardContent className="pt-0">
+        {unavailable || !data.length ? (
+          <div className="flex h-64 items-center justify-center rounded-lg border border-dashed border-border bg-muted/30 px-6 text-center text-sm text-muted-foreground">
+            {unavailable
+              ? "Chart data is currently unavailable."
+              : "No data yet for this view. Add entries to see your trend."}
+          </div>
+        ) : (
+          <div
+            className="h-64 w-full sm:h-72"
+            role="img"
+            aria-label={`Bar chart of estimated take-home by ${mode}`}
           >
-            <XAxis
-              dataKey="label"
-              tick={{ fontSize: 11, fill: "#64748b" }}
-              tickLine={false}
-              axisLine={{ stroke: "rgba(148,163,184,0.5)" }}
-            />
-            <YAxis
-              tickFormatter={(v: number) => `$${(v / 100).toFixed(0)}`}
-              tick={{ fontSize: 11, fill: "#64748b" }}
-              tickLine={false}
-              axisLine={{ stroke: "rgba(148,163,184,0.5)" }}
-              domain={[0, (dataMax: number) => dataMax * 1.1]}
-            />
-            <Tooltip
-              cursor={{ fill: "rgba(148,163,184,0.12)" }}
-              formatter={(value: any, name: any) => {
-                if (name === "net_cents")
-                  return [formatMoney(value as number), "Net"];
-                if (name === "hours")
-                  return [`${(value as number).toFixed(1)}h`, "Hours"];
-                return value;
-              }}
-              labelFormatter={(label) => String(label)}
-              contentStyle={{
-                borderRadius: 12,
-                border: "1px solid rgba(148,163,184,0.5)",
-                fontSize: 12,
-                backgroundColor: "#020617",
-                color: "#e5e7eb",
-              }}
-            />
-            <Bar
-              dataKey="net_cents"
-              name="Net"
-              fill="#0ea5e9"
-              radius={[8, 8, 4, 4]}
-              maxBarSize={40}   // ⬅️ safety cap
-            />
-          </BarChart>
-        </ResponsiveContainer>
-      </div>
-    </section>
+            <ResponsiveContainer width="100%" height="100%">
+              <BarChart
+                data={data}
+                margin={{ top: 12, right: 4, left: -12, bottom: 0 }}
+                barCategoryGap="28%"
+              >
+                <CartesianGrid
+                  vertical={false}
+                  stroke="var(--border)"
+                  strokeDasharray="3 3"
+                />
+                <XAxis
+                  dataKey="label"
+                  tick={{ fontSize: 11, fill: "var(--muted-foreground)" }}
+                  tickLine={false}
+                  axisLine={false}
+                  minTickGap={12}
+                />
+                <YAxis
+                  tickFormatter={(value: number) =>
+                    `$${(value / 100).toFixed(0)}`
+                  }
+                  tick={{ fontSize: 11, fill: "var(--muted-foreground)" }}
+                  tickLine={false}
+                  axisLine={false}
+                  width={54}
+                  domain={[
+                    (dataMin: number) => (dataMin < 0 ? dataMin * 1.1 : 0),
+                    (dataMax: number) => (dataMax > 0 ? dataMax * 1.1 : 0),
+                  ]}
+                />
+                <Tooltip
+                  cursor={{ fill: "color-mix(in oklch, var(--muted) 60%, transparent)" }}
+                  content={TakeHomeTooltip}
+                  allowEscapeViewBox={{ x: false, y: false }}
+                  offset={10}
+                  wrapperStyle={{ zIndex: 10, pointerEvents: "none" }}
+                />
+                <Bar
+                  dataKey="estimated_take_home_cents"
+                  name="Estimated take-home"
+                  fill="var(--primary)"
+                  radius={[6, 6, 2, 2]}
+                  maxBarSize={34}
+                />
+              </BarChart>
+            </ResponsiveContainer>
+          </div>
+        )}
+      </CardContent>
+    </Card>
   );
 }

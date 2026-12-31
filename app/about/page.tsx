@@ -6,11 +6,11 @@ export const metadata = {
 
 export default function AboutPage() {
   return (
-    <main className="mx-auto max-w-5xl space-y-8 px-4 pb-12 pt-8 sm:px-6 md:px-8">
+    <div className="mx-auto max-w-5xl space-y-8 px-4 pb-12 pt-8 sm:px-6 md:px-8">
       <section className="rounded-3xl bg-slate-100/90 p-6 shadow-sm dark:bg-slate-900">
         <h1 className="text-2xl font-bold tracking-tight text-slate-900 dark:text-slate-50">
-  Why GigMate? 
-</h1>
+          Why GigMate?
+        </h1>
         <p className="mt-3 text-sm leading-relaxed text-slate-700 dark:text-slate-200">
           Most gig apps show gross earnings, not <span className="italic">true profit</span>.
           GigMate helps you see what really matters: mileage deduction, fuel,
@@ -44,8 +44,8 @@ export default function AboutPage() {
             Own your data
           </h2>
           <p className="mt-2 text-sm text-slate-700 dark:text-slate-200">
-            Your data is stored in your own Supabase account with secure row-level
-            rules. Export anytime as CSV.
+            Your entries are private to your account, enforced by row-level
+            security in the database. Export anytime as CSV.
           </p>
         </div>
 
@@ -69,6 +69,6 @@ export default function AboutPage() {
           Sign in, add your first entry, and watch your weekly net come to life.
         </p>
       </section>
-    </main>
+    </div>
   );
 }

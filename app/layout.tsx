@@ -1,7 +1,5 @@
 // app/layout.tsx
 import type { Metadata, Viewport } from "next";
-import { cookies } from "next/headers";
-import { createServerClient } from "@supabase/ssr";
 import "./globals.css";
 import Header from "@/components/Header";
 import MobileTabBar from "@/components/MobileTabBar";
@@ -12,6 +10,7 @@ export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
 
 export const metadata: Metadata = {
+  metadataBase: new URL("https://gigmate-six.vercel.app"),
   title: "GigMate — Track gigs, see true profit",
   description:
     "GigMate helps ride-share & delivery drivers track earnings across platforms, factor in fuel, mileage & taxes, and see true profit.",
@@ -34,7 +33,7 @@ export const metadata: Metadata = {
     title: "GigMate — Track gigs, see true profit",
     description:
       "Track earnings, mileage, fuel & taxes across gig platforms. Know your real hourly.",
-    url: "http://localhost:3000",
+    url: "/",
     siteName: "GigMate",
     type: "website",
   },
@@ -57,32 +56,27 @@ const font = Plus_Jakarta_Sans({
   variable: "--font-app",
 });
 
-export default async function RootLayout({
+const themeScript = `try{var t=localStorage.getItem("theme");document.documentElement.classList.toggle("dark",t?t==="dark":matchMedia("(prefers-color-scheme: dark)").matches)}catch(e){}`;
+
+export default function RootLayout({
   children,
 }: {
   children: React.ReactNode;
 }) {
-  const cookieStore = await cookies();
-  createServerClient(
-    process.env.NEXT_PUBLIC_SUPABASE_URL as string,
-    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY as string,
-    {
-      cookies: {
-        get: (n: string) => cookieStore.get(n)?.value,
-        set() {},
-        remove() {},
-      },
-    }
-  );
-
   return (
-    <html lang="en" className={font.variable}>
-      <body className="min-h-screen bg-app dark:bg-[#0b0f14]">
+    <html lang="en" className={font.variable} suppressHydrationWarning>
+      <head>
+        <script dangerouslySetInnerHTML={{ __html: themeScript }} />
+      </head>
+      <body
+        className={`${font.className} min-h-screen bg-background text-foreground`}
+      >
         <ThemeProvider>
           <ToastProvider>
-            <div className="absolute inset-x-0 top-0 -z-10 h-64 bg-[radial-gradient(ellipse_at_top,_var(--tw-gradient-stops))] from-sky-100 via-white to-white dark:from-sky-900/20 dark:via-[#0b0f14] dark:to-[#0b0f14]" />
             <Header />
-            <div className="mx-auto max-w-5xl px-4 pb-24 pt-6">{children}</div>
+            <main className="app-shell-main mx-auto max-w-5xl px-4 pb-8 pt-6">
+              {children}
+            </main>
             <MobileTabBar />
           </ToastProvider>
         </ThemeProvider>

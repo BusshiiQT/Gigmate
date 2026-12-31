@@ -3,25 +3,47 @@
 
 import type { EntryRow, SettingsRow } from "@/lib/types";
 import {
-  durationHours,
-  mileageDeductionCents,
-  taxEstimateCents,
-  netProfitCents,
-} from "@/lib/utils";
+  aggregateCalculations,
+  calculateEntry,
+  type EntryCalculation,
+} from "@/lib/finance";
 import {
-  addDays,
-  format,
-  isAfter,
-  isBefore,
-  parseISO,
-  startOfMonth,
-  startOfWeek,
-} from "date-fns";
+  getLocalDateKey,
+  getLocalMonthRange,
+  getLocalWeekRange,
+  isInHalfOpenRange,
+} from "@/lib/datetime";
+import { format } from "date-fns";
+import {
+  CalendarDays,
+  CircleDollarSign,
+  TrendingUp,
+  Trophy,
+} from "lucide-react";
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+} from "@/components/ui/card";
 
 type Scope = "week" | "all";
 
+export type InsightEntry = Pick<
+  EntryRow,
+  | "platform"
+  | "started_at"
+  | "ended_at"
+  | "gross_cents"
+  | "tips_cents"
+  | "miles"
+  | "fuel_cost_cents"
+>;
+
 interface InsightsPanelProps {
-  entries: EntryRow[];
+  displayEntries: InsightEntry[];
+  analyticalEntries: InsightEntry[];
+  analyticsUnavailable: boolean;
   settings: SettingsRow | null;
   scope: Scope;
 }
@@ -35,166 +57,225 @@ function formatMoney(cents: number) {
   });
 }
 
-// Compute net & hours for any single entry
-function computeEntryStats(e: EntryRow, settings: SettingsRow) {
-  const miles = Number(e.miles || 0);
-  const mileageDeduction = mileageDeductionCents(
-    miles,
-    settings.mileage_rate_cents
-  );
-  const tax = taxEstimateCents(
-    e.gross_cents,
-    mileageDeduction,
-    e.fuel_cost_cents,
-    settings.tax_rate_bps
-  );
-  const net = netProfitCents(e.gross_cents, e.fuel_cost_cents, tax);
-  const hours = durationHours(e.started_at, e.ended_at);
-  return { net_cents: net, hours };
+function calculateInsightEntry(e: InsightEntry, settings: SettingsRow) {
+  return calculateEntry({
+    grossCents: e.gross_cents,
+    tipsCents: e.tips_cents,
+    fuelCostCents: e.fuel_cost_cents,
+    miles: Number(e.miles),
+    mileageRateCents: settings.mileage_rate_cents,
+    taxRateBps: settings.tax_rate_bps,
+    startedAtMilliseconds: new Date(e.started_at).getTime(),
+    endedAtMilliseconds: new Date(e.ended_at).getTime(),
+  });
 }
 
 export default function InsightsPanel({
-  entries,
+  displayEntries,
+  analyticalEntries,
+  analyticsUnavailable,
   settings,
   scope,
 }: InsightsPanelProps) {
-  if (!entries.length || !settings) return null;
+  if (!displayEntries.length || !settings) return null;
 
-  // --- 1. FILTER FOR CURRENT WEEK IF NEEDED ---
-  let filtered = entries;
+  let filtered = displayEntries;
   const now = new Date();
 
-  const weekStart = startOfWeek(now, { weekStartsOn: 1 });
-  weekStart.setHours(0, 0, 0, 0);
-  const weekEnd = addDays(weekStart, 7);
-  weekEnd.setHours(23, 59, 59, 999);
-
   if (scope === "week") {
-    filtered = entries.filter((e) => {
-      const d = parseISO(e.started_at);
-      return !isBefore(d, weekStart) && !isAfter(d, weekEnd);
-    });
+    const currentWeek = getLocalWeekRange(now);
+    filtered = displayEntries.filter((entry) =>
+      isInHalfOpenRange(new Date(entry.started_at), currentWeek)
+    );
     if (!filtered.length) return null;
   }
 
-  // Convert all filtered entries to {net, hours}
   const perEntry = filtered.map((e) => ({
     entry: e,
-    ...computeEntryStats(e, settings),
+    calculation: calculateInsightEntry(e, settings),
   }));
-
-  const totalNet = perEntry.reduce((s, x) => s + x.net_cents, 0);
-  const totalHours = perEntry.reduce((s, x) => s + x.hours, 0);
-  const avgHourly =
-    totalHours > 0 ? Math.round(totalNet / totalHours) : 0;
-
-  const best = perEntry.reduce(
-    (best, curr) =>
-      !best || curr.net_cents > best.net_cents ? curr : best,
-    null as (typeof perEntry)[number] | null
+  const totals = aggregateCalculations(
+    perEntry.map(({ calculation }) => calculation)
   );
 
-  // --- 2. WEEK VS LAST WEEK ---
-  const lastWeekStart = addDays(weekStart, -7);
-  const lastWeekEnd = addDays(weekStart, 0);
-
-  const lastWeekEntries = entries.filter((e) => {
-    const d = parseISO(e.started_at);
-    return !isBefore(d, lastWeekStart) && !isAfter(d, lastWeekEnd);
-  });
-
-  const lastWeekStats = lastWeekEntries.map((e) =>
-    computeEntryStats(e, settings)
-  );
-  const lastWeekNet = lastWeekStats.reduce((s, x) => s + x.net_cents, 0);
-
-  const weekDiff = totalNet - lastWeekNet;
-  const weekPct =
-    lastWeekNet > 0 ? (weekDiff / lastWeekNet) * 100 : null;
-
-  // --- 3. TOP PLATFORM THIS MONTH ---
-  const monthStart = startOfMonth(now);
-
-  const monthEntries = entries.filter(
-    (e) => parseISO(e.started_at) >= monthStart
-  );
-
-  const profitByPlatform = new Map<string, number>();
-  for (const e of monthEntries) {
-    const { net_cents } = computeEntryStats(e, settings);
-    profitByPlatform.set(
-      e.platform,
-      (profitByPlatform.get(e.platform) || 0) + net_cents
-    );
+  const calculationsByDay = new Map<
+    string,
+    { date: Date; calculations: EntryCalculation[] }
+  >();
+  for (const { entry, calculation } of perEntry) {
+    const date = new Date(entry.started_at);
+    const key = getLocalDateKey(date);
+    const day = calculationsByDay.get(key) ?? { date, calculations: [] };
+    day.calculations.push(calculation);
+    calculationsByDay.set(key, day);
   }
 
-  let topPlatform: { platform: string; net: number } | null = null;
-  for (const [p, net] of profitByPlatform.entries()) {
-    if (!topPlatform || net > topPlatform.net) {
-      topPlatform = { platform: p, net };
+  let bestDay: { date: Date; estimatedTakeHomeCents: number } | null = null;
+  for (const day of calculationsByDay.values()) {
+    const dayTotals = aggregateCalculations(day.calculations);
+    if (
+      !bestDay ||
+      dayTotals.estimatedTakeHomeCents > bestDay.estimatedTakeHomeCents
+    ) {
+      bestDay = {
+        date: day.date,
+        estimatedTakeHomeCents: dayTotals.estimatedTakeHomeCents,
+      };
     }
   }
 
+  let weekComparison: { differenceCents: number; percentage: number | null } | null =
+    null;
+  let topPlatform: { platform: string; estimatedTakeHomeCents: number } | null =
+    null;
+
+  if (!analyticsUnavailable) {
+    const currentWeek = getLocalWeekRange(now);
+    const previousWeek = getLocalWeekRange(now, -1);
+    const currentWeekCalculations: EntryCalculation[] = [];
+    const previousWeekCalculations: EntryCalculation[] = [];
+    const calculationsByPlatform = new Map<string, EntryCalculation[]>();
+    const currentMonth = getLocalMonthRange(now);
+
+    for (const entry of analyticalEntries) {
+      const startedAt = new Date(entry.started_at);
+      const calculation = calculateInsightEntry(entry, settings);
+
+      if (isInHalfOpenRange(startedAt, currentWeek)) {
+        currentWeekCalculations.push(calculation);
+      } else if (isInHalfOpenRange(startedAt, previousWeek)) {
+        previousWeekCalculations.push(calculation);
+      }
+
+      if (!isInHalfOpenRange(startedAt, currentMonth)) {
+        continue;
+      }
+
+      const calculations = calculationsByPlatform.get(entry.platform) ?? [];
+      calculations.push(calculation);
+      calculationsByPlatform.set(entry.platform, calculations);
+    }
+
+    const currentWeekTotals = aggregateCalculations(currentWeekCalculations);
+    const previousWeekTotals = aggregateCalculations(previousWeekCalculations);
+    const differenceCents =
+      currentWeekTotals.estimatedTakeHomeCents -
+      previousWeekTotals.estimatedTakeHomeCents;
+    weekComparison = {
+      differenceCents,
+      percentage:
+        previousWeekTotals.estimatedTakeHomeCents > 0
+          ? (differenceCents /
+              previousWeekTotals.estimatedTakeHomeCents) *
+            100
+          : null,
+    };
+
+    for (const [platform, calculations] of calculationsByPlatform.entries()) {
+      const estimatedTakeHomeCents = aggregateCalculations(
+        calculations
+      ).estimatedTakeHomeCents;
+      if (
+        !topPlatform ||
+        estimatedTakeHomeCents > topPlatform.estimatedTakeHomeCents
+      ) {
+        topPlatform = { platform, estimatedTakeHomeCents };
+      }
+    }
+  }
+
+  const insights = [
+    {
+      label: scope === "week" ? "Take-home this week" : "Take-home",
+      value: formatMoney(totals.estimatedTakeHomeCents),
+      detail:
+        totals.workedMilliseconds > 0
+          ? `${totals.workedHours.toFixed(1)} hrs · ${formatMoney(totals.estimatedHourlyRateCents)}/hr`
+          : "Estimated after fuel and tax reserve",
+      icon: CircleDollarSign,
+      tone: "text-foreground",
+    },
+    ...(bestDay
+      ? [
+          {
+            label: "Best earning day",
+            value: format(bestDay.date, "EEE, MMM d"),
+            detail: `${formatMoney(bestDay.estimatedTakeHomeCents)} take-home`,
+            icon: CalendarDays,
+            tone: "text-foreground",
+          },
+        ]
+      : []),
+    ...(scope === "week" && weekComparison
+      ? [
+          {
+            label: "Week-over-week",
+            value: `${weekComparison.differenceCents >= 0 ? "+" : ""}${formatMoney(weekComparison.differenceCents)}`,
+            detail:
+              weekComparison.percentage === null
+                ? "vs previous week"
+                : `${weekComparison.percentage >= 0 ? "+" : ""}${weekComparison.percentage.toFixed(1)}% vs previous week`,
+            icon: TrendingUp,
+            tone:
+              weekComparison.differenceCents >= 0
+                ? "text-emerald-700 dark:text-emerald-400"
+                : "text-destructive",
+          },
+        ]
+      : []),
+    ...(topPlatform
+      ? [
+          {
+            label: "Top platform this month",
+            value: topPlatform.platform,
+            detail: `${formatMoney(topPlatform.estimatedTakeHomeCents)} take-home`,
+            icon: Trophy,
+            tone: "text-foreground",
+          },
+        ]
+      : []),
+  ];
+
   return (
-    <section className="rounded-3xl border bg-slate-100/90 p-4 text-sm shadow-sm dark:border-slate-700 dark:bg-slate-900 sm:p-5">
-      <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-50">
-        Insights
-      </h2>
-
-      <ul className="mt-3 space-y-1.5 text-slate-700 dark:text-slate-200">
-        {/* TOTAL NET */}
-        <li>
-          <span className="font-medium">Total net {scope === "week" ? "this week" : ""}:</span>{" "}
-          {formatMoney(totalNet)}{" "}
-          {totalHours > 0 && (
-            <span className="text-xs text-slate-500 dark:text-slate-400">
-              ({totalHours.toFixed(1)} hrs • {formatMoney(avgHourly)} / hr)
-            </span>
+    <Card aria-labelledby="insights-heading">
+        <CardHeader className="pb-3">
+          <h2
+            id="insights-heading"
+            className="text-base font-semibold leading-none tracking-tight"
+          >
+            Insights
+          </h2>
+          <CardDescription>
+            A quick read on your latest financial performance.
+          </CardDescription>
+        </CardHeader>
+        <CardContent>
+          <div className="grid gap-x-5 gap-y-4 sm:grid-cols-2 lg:grid-cols-4">
+            {insights.map(({ label, value, detail, icon: Icon, tone }) => (
+              <div key={label} className="flex min-w-0 gap-3">
+                <span className="mt-0.5 rounded-lg bg-muted p-2 text-muted-foreground">
+                  <Icon aria-hidden="true" className="size-4" />
+                </span>
+                <div className="min-w-0">
+                  <p className="text-xs font-medium text-muted-foreground">
+                    {label}
+                  </p>
+                  <p className={`mt-1 truncate text-lg font-semibold tabular-nums ${tone}`}>
+                    {value}
+                  </p>
+                  <p className="mt-0.5 text-xs text-muted-foreground">
+                    {detail}
+                  </p>
+                </div>
+              </div>
+            ))}
+          </div>
+          {analyticsUnavailable && (
+            <p className="mt-4 border-t pt-3 text-xs text-muted-foreground">
+              Week-over-week and monthly insights are currently unavailable.
+            </p>
           )}
-        </li>
-
-        {/* BEST DAY */}
-        {best && (
-          <li>
-            <span className="font-medium">Best earning day:</span>{" "}
-            {format(parseISO(best.entry.started_at), "EEE MMM d")} —{" "}
-            {formatMoney(best.net_cents)} net.
-          </li>
-        )}
-
-        {/* WEEK VS LAST WEEK */}
-        {scope === "week" && (
-          <li>
-            <span className="font-medium">Week-over-week change:</span>{" "}
-            {weekDiff >= 0 ? "+" : ""}
-            {formatMoney(weekDiff)}{" "}
-            {weekPct !== null && (
-              <span
-                className={`text-xs ${
-                  weekPct >= 0
-                    ? "text-green-600 dark:text-green-400"
-                    : "text-red-600 dark:text-red-400"
-                }`}
-              >
-                ({weekPct.toFixed(1)}%)
-              </span>
-            )}
-          </li>
-        )}
-
-        {/* TOP PLATFORM MONTH */}
-        {topPlatform && (
-          <li>
-            <span className="font-medium">Top platform this month:</span>{" "}
-            {topPlatform.platform} ({formatMoney(topPlatform.net)})
-          </li>
-        )}
-
-        {/* GENERAL TIP */}
-        <li className="pt-1 text-slate-600 dark:text-slate-400">
-          Compare platforms on your high-profit days to see where your hourly is strongest.
-        </li>
-      </ul>
-    </section>
+        </CardContent>
+    </Card>
   );
 }
