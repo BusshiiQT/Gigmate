@@ -81,7 +81,7 @@ function NewEntryClient() {
   };
 
   return (
-    <main className="mx-auto w-full max-w-3xl space-y-6 px-4 py-6 sm:px-6 sm:py-8">
+    <div className="mx-auto w-full max-w-3xl space-y-6 px-4 py-6 sm:px-6 sm:py-8">
       <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
         <div>
           <h1 className="text-2xl font-semibold tracking-tight sm:text-3xl">New Entry</h1>
@@ -100,6 +100,6 @@ function NewEntryClient() {
           window.location.href = "/dashboard";
         }}
       />
-    </main>
+    </div>
   );
 }

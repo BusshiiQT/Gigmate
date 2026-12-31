@@ -13,9 +13,11 @@ export default function Header() {
   const [email, setEmail] = useState<string | null>(null);
 
   useEffect(() => {
-    supabase.auth.getUser().then(({ data: { user } }) => {
-      setEmail(user?.email ?? null);
+    // Fires with the current session on subscribe, then on sign-in and sign-out.
+    const { data } = supabase.auth.onAuthStateChange((_event, session) => {
+      setEmail(session?.user.email ?? null);
     });
+    return () => data.subscription.unsubscribe();
   }, []);
 
   const isCurrent = (href: string) =>

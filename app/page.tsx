@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import Link from "next/link";
 import { supabase } from "@/lib/supabaseClient";
 import { Input } from "@/components/ui/input";
@@ -19,8 +19,9 @@ export default function LandingPage() {
     });
   }, []);
 
-  const join = async () => {
-    if (!email) return;
+  const join = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!email || busy) return;
     try {
       setBusy(true);
       // 🔹 Only call our server route; do not insert to Supabase from the client.
@@ -30,28 +31,28 @@ export default function LandingPage() {
         body: JSON.stringify({ email }),
       });
 
-      const data = await res.json().catch(() => ({} as any));
-
       if (!res.ok) {
-        throw new Error(data?.error || `HTTP ${res.status}`);
+        const data: { error?: string } | null = await res.json().catch(() => null);
+        throw new Error(data?.error || "Please try again later.");
       }
 
       toast({
         title: "Thanks!",
-        description: data?.emailed
-          ? "You’re on the list. Check your inbox."
-          : `You’re on the list. (Email didn’t send${data?.note ? `: ${data.note}` : ""}.)`,
+        description: "You’re on the list.",
       });
       setEmail("");
-    } catch (e: any) {
-      toast({ title: "Couldn’t add email", description: e.message });
+    } catch (e: unknown) {
+      toast({
+        title: "Couldn’t add email",
+        description: e instanceof Error ? e.message : "Please try again later.",
+      });
     } finally {
       setBusy(false);
     }
   };
 
   return (
-    <main className="mx-auto max-w-5xl p-4 sm:p-6 md:p-8">
+    <div className="mx-auto max-w-5xl p-4 sm:p-6 md:p-8">
       <section className="grid items-center gap-6 rounded-3xl border bg-white p-6 dark:border-white/10 dark:bg-[#0f141a] sm:grid-cols-2">
         <div>
           <h1 className="text-3xl font-extrabold tracking-tight text-gray-900 dark:text-white">
@@ -72,21 +73,24 @@ export default function LandingPage() {
                 <Button>Sign in</Button>
               </Link>
             )}
-            <div className="flex w-full max-w-md items-center gap-2">
+            <form onSubmit={join} className="flex w-full max-w-md items-center gap-2">
               <Input
                 type="email"
+                aria-label="Email address"
+                autoComplete="email"
+                required
                 placeholder="you@example.com"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
               />
-              <Button variant="outline" onClick={join} disabled={busy || !email}>
+              <Button type="submit" variant="outline" disabled={busy || !email}>
                 {busy ? "Joining…" : "Join waitlist"}
               </Button>
-            </div>
+            </form>
           </div>
 
           <p className="mt-2 text-xs text-gray-500 dark:text-gray-400">
-            We’ll only use your email to share updates. You can export or delete data anytime.
+            We’ll only use your email to share updates.
           </p>
         </div>
 
@@ -94,7 +98,7 @@ export default function LandingPage() {
           <div className="rounded-2xl border bg-white p-6 text-gray-700 dark:border-white/10 dark:bg-[#0f141a] dark:text-gray-200">
             <ul className="list-inside list-disc space-y-2">
               <li>Track earnings across Uber, Lyft, DoorDash, Instacart, and more.</li>
-              <li>Mileage & fuel costs included automatically.</li>
+              <li>Mileage & fuel costs factored into every shift.</li>
               <li>See net profit and effective hourly at a glance.</li>
               <li>Export to CSV, mobile-first UI.</li>
             </ul>
@@ -117,6 +121,6 @@ export default function LandingPage() {
           </div>
         ))}
       </section>
-    </main>
+    </div>
   );
 }

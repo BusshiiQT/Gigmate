@@ -163,3 +163,44 @@ test("email uses unambiguous financial labels", () => {
   }
   assert.doesNotMatch(email.text, /Estimated fuel|Mileage expense|Net profit/);
 });
+
+test("best day uses the UTC day of the report period", () => {
+  const stats = calculateWeeklyStats(
+    [
+      entry({
+        started_at: "2026-08-17T00:30:00.000Z",
+        ended_at: "2026-08-17T01:30:00.000Z",
+      }),
+    ],
+    SETTINGS
+  );
+
+  assert.equal(stats.bestDayLabel, "Monday");
+});
+
+test("email escapes HTML in the user's name", () => {
+  const email = buildWeeklySummaryEmail({
+    userFirstName: "<img/src=x>",
+    weekLabel: "Aug 17–23",
+    thisWeek: calculateWeeklyStats([entry()], SETTINGS),
+    previousWeek: null,
+  });
+
+  assert.doesNotMatch(email.html, /<img/);
+  assert.match(email.html, /Hi &lt;img\/src=x&gt;,/);
+});
+
+test("a recovery from a losing week is reported as higher take-home", () => {
+  const losingWeek = calculateWeeklyStats(
+    [entry({ gross_cents: 0, tips_cents: 0, fuel_cost_cents: 1_500 })],
+    SETTINGS
+  );
+  const email = buildWeeklySummaryEmail({
+    userFirstName: null,
+    weekLabel: "Aug 17–23",
+    thisWeek: calculateWeeklyStats([entry()], SETTINGS),
+    previousWeek: { ...losingWeek, totalEarningsCents: 1 },
+  });
+
+  assert.match(email.text, /higher than last week/);
+});

@@ -1,7 +1,5 @@
 // app/layout.tsx
 import type { Metadata, Viewport } from "next";
-import { cookies } from "next/headers";
-import { createServerClient } from "@supabase/ssr";
 import "./globals.css";
 import Header from "@/components/Header";
 import MobileTabBar from "@/components/MobileTabBar";
@@ -12,6 +10,7 @@ export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
 
 export const metadata: Metadata = {
+  metadataBase: new URL("https://gigmate-six.vercel.app"),
   title: "GigMate — Track gigs, see true profit",
   description:
     "GigMate helps ride-share & delivery drivers track earnings across platforms, factor in fuel, mileage & taxes, and see true profit.",
@@ -34,7 +33,7 @@ export const metadata: Metadata = {
     title: "GigMate — Track gigs, see true profit",
     description:
       "Track earnings, mileage, fuel & taxes across gig platforms. Know your real hourly.",
-    url: "http://localhost:3000",
+    url: "/",
     siteName: "GigMate",
     type: "website",
   },
@@ -57,26 +56,18 @@ const font = Plus_Jakarta_Sans({
   variable: "--font-app",
 });
 
-export default async function RootLayout({
+const themeScript = `try{var t=localStorage.getItem("theme");document.documentElement.classList.toggle("dark",t?t==="dark":matchMedia("(prefers-color-scheme: dark)").matches)}catch(e){}`;
+
+export default function RootLayout({
   children,
 }: {
   children: React.ReactNode;
 }) {
-  const cookieStore = await cookies();
-  createServerClient(
-    process.env.NEXT_PUBLIC_SUPABASE_URL as string,
-    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY as string,
-    {
-      cookies: {
-        get: (n: string) => cookieStore.get(n)?.value,
-        set() {},
-        remove() {},
-      },
-    }
-  );
-
   return (
-    <html lang="en" className={font.variable}>
+    <html lang="en" className={font.variable} suppressHydrationWarning>
+      <head>
+        <script dangerouslySetInnerHTML={{ __html: themeScript }} />
+      </head>
       <body
         className={`${font.className} min-h-screen bg-background text-foreground`}
       >

@@ -41,12 +41,12 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
           {toasts.map((t) => (
             <div
               key={t.id}
-              className="pointer-events-auto rounded-lg border bg-white p-3 shadow-md"
+              className="pointer-events-auto rounded-lg border bg-popover p-3 text-popover-foreground shadow-md"
               role="status"
             >
               {t.title && <div className="text-sm font-medium">{t.title}</div>}
               {t.description && (
-                <div className="mt-1 text-sm text-gray-700">{t.description}</div>
+                <div className="mt-1 text-sm text-muted-foreground">{t.description}</div>
               )}
             </div>
           ))}

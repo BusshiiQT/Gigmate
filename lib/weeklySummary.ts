@@ -1,5 +1,3 @@
-import { format } from "date-fns";
-
 // Node executes the weekly-summary tests directly and requires the runtime extension.
 // @ts-expect-error TypeScript does not allow .ts extensions without allowImportingTsExtensions.
 import { aggregateCalculations, calculateEntry, type EntryCalculation } from "./finance.ts";
@@ -80,9 +78,12 @@ export function calculateWeeklyStats(
     calculations.push(calculation);
 
     if (hasValidDuration) {
-      const dayKey = format(start, "yyyy-MM-dd");
+      const dayKey = start.toISOString().slice(0, 10);
       const day = calculationsByDay.get(dayKey) ?? {
-        label: format(start, "EEEE"),
+        label: start.toLocaleDateString("en-US", {
+          weekday: "long",
+          timeZone: "UTC",
+        }),
         calculations: [],
       };
       day.calculations.push(calculation);
@@ -136,6 +137,14 @@ export function formatCurrencyFromCents(cents: number): string {
   });
 }
 
+function escapeHtml(value: string): string {
+  return value
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
 type EmailBuildParams = {
   userFirstName: string | null;
   weekLabel: string;
@@ -172,7 +181,7 @@ export function buildWeeklySummaryEmail({
       thisWeek.estimatedTakeHomeCents - previousWeek.estimatedTakeHomeCents;
     const diffPct =
       previousWeek.estimatedTakeHomeCents !== 0
-        ? (diff / previousWeek.estimatedTakeHomeCents) * 100
+        ? (diff / Math.abs(previousWeek.estimatedTakeHomeCents)) * 100
         : 0;
 
     if (Math.abs(diffPct) < 5) {
@@ -203,7 +212,7 @@ export function buildWeeklySummaryEmail({
 
   const html = `
   <div style="font-family: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; line-height: 1.5; color: #111827;">
-    <h1 style="font-size: 20px; margin-bottom: 12px;">Hi ${name}, here’s your GigMate weekly summary.</h1>
+    <h1 style="font-size: 20px; margin-bottom: 12px;">Hi ${escapeHtml(name)}, here’s your GigMate weekly summary.</h1>
     <p style="margin-bottom: 16px; color: #4B5563;">Period: <strong>${weekLabel}</strong></p>
 
     <table style="border-collapse: collapse; margin-bottom: 16px;">
@@ -251,7 +260,7 @@ export function buildWeeklySummaryEmail({
     <p style="margin-bottom: 16px;">${comparisonLine}</p>
 
     <p style="margin-top: 24px; font-size: 12px; color: #9CA3AF;">
-      You’re receiving this because you have a GigMate account. To change notification settings later, you’ll be able to update your preferences in Settings.
+      You’re receiving this because you have a GigMate account.
     </p>
   </div>
   `;

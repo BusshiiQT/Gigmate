@@ -43,9 +43,7 @@ export async function GET(request: Request) {
   if (code) {
     const { error } = await supabase.auth.exchangeCodeForSession(code);
     if (error) {
-      const err = new URL("/signin?mode=signin", url.origin);
-      err.searchParams.set("error", error.message);
-      return NextResponse.redirect(err);
+      return NextResponse.redirect(new URL("/signin?error=link", url.origin));
     }
   }
 

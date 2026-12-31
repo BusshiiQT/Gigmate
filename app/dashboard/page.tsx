@@ -5,7 +5,6 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import {
   Calculator,
-  Camera,
   Download,
   Fuel,
   Landmark,
@@ -36,11 +35,13 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
+import { fetchAllRows } from "@/lib/pagination";
 import { formatCurrency } from "@/lib/utils";
 
 import type { EntryRow, SettingsRow } from "@/lib/types";
 import { aggregateCalculations, calculateEntry } from "@/lib/finance";
 import {
+  getLocalDateKey,
   getLocalMonthRange,
   getLocalWeekRange,
   getWeekRangeUtc,
@@ -96,10 +97,6 @@ function DashboardClient() {
   }, []);
 
   const fetchAll = useCallback(async () => {
-    setLoading(true);
-    setAnalyticsUnavailable(false);
-    setChartUnavailable(false);
-
     const {
       data: { user },
     } = await supabase.auth.getUser();
@@ -130,20 +127,24 @@ function DashboardClient() {
     setSettings((settingsData ?? null) as SettingsRow | null);
 
     // entries
-    let query = supabase
-      .from("entries")
-      .select("*")
-      .eq("user_id", user.id)
-      .order("started_at", { ascending: false });
+    const { data, error } = await fetchAllRows((from, to) => {
+      let query = supabase
+        .from("entries")
+        .select("*")
+        .eq("user_id", user.id);
 
-    if (scope === "week") {
-      query = query
-        .gte("started_at", weekRange.startInclusiveIso)
-        .lt("started_at", weekRange.endExclusiveIso);
-    }
+      if (scope === "week") {
+        query = query
+          .gte("started_at", weekRange.startInclusiveIso)
+          .lt("started_at", weekRange.endExclusiveIso);
+      }
 
-    const { data, error } = await query;
-    const displayEntries = (data ?? []) as EntryRow[];
+      return query
+        .order("started_at", { ascending: false })
+        .order("id")
+        .range(from, to);
+    });
+    const displayEntries = data as EntryRow[];
 
     if (error) {
       toast({ title: "Error loading entries", description: error.message });
@@ -161,16 +162,24 @@ function DashboardClient() {
       } else {
         setAnalyticalEntries(displayEntries);
         setChartEntries(displayEntries);
+        setAnalyticsUnavailable(false);
+        setChartUnavailable(false);
       }
     } else {
-      const { data: boundedData, error: boundedDataError } = await supabase
-        .from("entries")
-        .select(
-          "platform, started_at, ended_at, gross_cents, tips_cents, miles, fuel_cost_cents"
-        )
-        .eq("user_id", user.id)
-        .gte("started_at", boundedDataRange.startInclusiveIso)
-        .lt("started_at", boundedDataRange.endExclusiveIso);
+      const { data: boundedData, error: boundedDataError } =
+        await fetchAllRows((from, to) =>
+          supabase
+            .from("entries")
+            .select(
+              "platform, started_at, ended_at, gross_cents, tips_cents, miles, fuel_cost_cents"
+            )
+            .eq("user_id", user.id)
+            .gte("started_at", boundedDataRange.startInclusiveIso)
+            .lt("started_at", boundedDataRange.endExclusiveIso)
+            .order("started_at", { ascending: false })
+            .order("id")
+            .range(from, to)
+        );
 
       if (boundedDataError) {
         toast({
@@ -182,9 +191,11 @@ function DashboardClient() {
         setAnalyticsUnavailable(true);
         setChartUnavailable(true);
       } else {
-        const sharedEntries = (boundedData ?? []) as InsightEntry[];
+        const sharedEntries = boundedData as InsightEntry[];
         setAnalyticalEntries(sharedEntries);
         setChartEntries(sharedEntries);
+        setAnalyticsUnavailable(false);
+        setChartUnavailable(false);
       }
     }
 
@@ -199,7 +210,9 @@ function DashboardClient() {
   ]);
 
   useEffect(() => {
-    fetchAll();
+    (async () => {
+      await fetchAll();
+    })();
   }, [fetchAll]);
 
   const stats = useMemo(() => {
@@ -262,9 +275,7 @@ function DashboardClient() {
       const url = window.URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;
-      a.download = `gigmate-entries-${new Date()
-        .toISOString()
-        .split("T")[0]}.csv`;
+      a.download = `gigmate-entries-${getLocalDateKey(new Date())}.csv`;
       document.body.appendChild(a);
       a.click();
       a.remove();
@@ -281,13 +292,20 @@ function DashboardClient() {
     }
   };
 
+  const reload = () => {
+    setLoading(true);
+    fetchAll();
+  };
+
   const handleScopeChange = (next: Scope) => {
+    if (next === scope) return;
+    setLoading(true);
     setScope(next);
     setChartMode(next === "week" ? "day" : "week");
   };
 
   return (
-    <main className="mx-auto flex max-w-5xl flex-col gap-5 p-4 pb-24 sm:gap-6 sm:p-6 sm:pb-8 md:p-8">
+    <div className="mx-auto flex max-w-5xl flex-col gap-5 p-4 pb-24 sm:gap-6 sm:p-6 sm:pb-8 md:p-8">
       {loading ? (
         <DashboardSkeleton />
       ) : (
@@ -312,12 +330,6 @@ function DashboardClient() {
                   <Download aria-hidden="true" className="size-4" />
                   {exporting ? "Exporting..." : "Export CSV"}
                 </Button>
-                <Link href="/screenshots">
-                  <Button variant="ghost">
-                    <Camera aria-hidden="true" className="size-4" />
-                    Screenshots
-                  </Button>
-                </Link>
                 <Link href="/entries/new">
                   <Button>
                     <Plus aria-hidden="true" className="size-4" />
@@ -366,13 +378,21 @@ function DashboardClient() {
           {/* Empty */}
           {entries.length === 0 ? (
             <EmptyState
-              title="No earnings yet"
-              hint="Add your first gig session to see your true take-home, hourly rate, tax reserve, and profit trends."
+              title={
+                analyticalEntries.length > 0
+                  ? "No entries this week"
+                  : "No earnings yet"
+              }
+              hint={
+                analyticalEntries.length > 0
+                  ? "Add a gig session for this week, or switch to All entries to see your history."
+                  : "Add your first gig session to see your true take-home, hourly rate, tax reserve, and profit trends."
+              }
               cta={
                 <Link href="/entries/new">
                   <Button>
                     <Plus aria-hidden="true" className="size-4" />
-                    Add your first entry
+                    {analyticalEntries.length > 0 ? "Add an entry" : "Add your first entry"}
                   </Button>
                 </Link>
               }
@@ -499,12 +519,12 @@ function DashboardClient() {
               <EntriesTable
                 entries={entries}
                 settings={settings}
-                onChanged={fetchAll}
+                onChanged={reload}
               />
             </>
           )}
         </>
       )}
-    </main>
+    </div>
   );
 }

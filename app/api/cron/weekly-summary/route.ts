@@ -5,6 +5,8 @@ import { Resend } from "resend";
 // @ts-expect-error TypeScript does not allow .ts extensions without allowImportingTsExtensions.
 import { getCompletedUtcWeekRange, isInHalfOpenRange } from "../../../../lib/datetime.ts";
 // @ts-expect-error TypeScript does not allow .ts extensions without allowImportingTsExtensions.
+import { fetchAllRows } from "../../../../lib/pagination.ts";
+// @ts-expect-error TypeScript does not allow .ts extensions without allowImportingTsExtensions.
 import { buildWeeklySummaryEmail, calculateWeeklyStats, type EntryRow, type SettingsRow } from "../../../../lib/weeklySummary.ts";
 
 
@@ -83,14 +85,22 @@ export async function GET(req: NextRequest) {
   const previousWeekRange = getCompletedUtcWeekRange(now, -1);
   const weekLabel = `${formatUtcPeriodBoundary(
     thisWeekRange.startInclusive
-  )} – ${formatUtcPeriodBoundary(thisWeekRange.endExclusive)} (UTC)`;
+  )} – ${formatUtcPeriodBoundary(
+    new Date(thisWeekRange.endExclusive.getTime() - 1)
+  )} (UTC)`;
 
   // Fetch all entries in the last 14 days (previous week + this week)
-  const { data: entriesData, error: entriesError } = await supabaseAdmin
-    .from("entries")
-    .select("*")
-    .gte("started_at", previousWeekRange.startInclusive.toISOString())
-    .lt("started_at", thisWeekRange.endExclusive.toISOString());
+  const { data: entriesData, error: entriesError } = await fetchAllRows(
+    (from: number, to: number) =>
+      supabaseAdmin
+        .from("entries")
+        .select("*")
+        .gte("started_at", previousWeekRange.startInclusive.toISOString())
+        .lt("started_at", thisWeekRange.endExclusive.toISOString())
+        .order("started_at")
+        .order("id")
+        .range(from, to)
+  );
 
   if (entriesError) {
     console.error("Error fetching entries for weekly summary:", entriesError);
@@ -100,7 +110,7 @@ export async function GET(req: NextRequest) {
     );
   }
 
-  const entries = (entriesData ?? []) as EntryRow[];
+  const entries = entriesData as EntryRow[];
 
   // Group entries by user and by period
   type UserBuckets = {
@@ -201,13 +211,15 @@ export async function GET(req: NextRequest) {
       });
 
       try {
-        await resend.emails.send({
+        // Resend reports failures in the result instead of throwing.
+        const { error: resendError } = await resend.emails.send({
           from: fromEmail,
           to: email,
           subject,
           html,
           text,
         });
+        if (resendError) throw resendError;
 
         return {
           userId,

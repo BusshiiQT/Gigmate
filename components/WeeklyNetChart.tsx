@@ -83,7 +83,7 @@ function TakeHomeTooltip({
   active,
   label,
   payload,
-}: TooltipContentProps<number, string>) {
+}: TooltipContentProps) {
   if (!active || !payload?.length) return null;
 
   const value = payload[0]?.value;
@@ -270,12 +270,12 @@ export default function WeeklyNetChart({
               >
                 <CartesianGrid
                   vertical={false}
-                  stroke="hsl(var(--border))"
+                  stroke="var(--border)"
                   strokeDasharray="3 3"
                 />
                 <XAxis
                   dataKey="label"
-                  tick={{ fontSize: 11, fill: "hsl(var(--muted-foreground))" }}
+                  tick={{ fontSize: 11, fill: "var(--muted-foreground)" }}
                   tickLine={false}
                   axisLine={false}
                   minTickGap={12}
@@ -284,7 +284,7 @@ export default function WeeklyNetChart({
                   tickFormatter={(value: number) =>
                     `$${(value / 100).toFixed(0)}`
                   }
-                  tick={{ fontSize: 11, fill: "hsl(var(--muted-foreground))" }}
+                  tick={{ fontSize: 11, fill: "var(--muted-foreground)" }}
                   tickLine={false}
                   axisLine={false}
                   width={54}
@@ -294,7 +294,7 @@ export default function WeeklyNetChart({
                   ]}
                 />
                 <Tooltip
-                  cursor={{ fill: "hsl(var(--muted) / 0.35)" }}
+                  cursor={{ fill: "color-mix(in oklch, var(--muted) 60%, transparent)" }}
                   content={TakeHomeTooltip}
                   allowEscapeViewBox={{ x: false, y: false }}
                   offset={10}
@@ -303,7 +303,7 @@ export default function WeeklyNetChart({
                 <Bar
                   dataKey="estimated_take_home_cents"
                   name="Estimated take-home"
-                  fill="hsl(var(--primary))"
+                  fill="var(--primary)"
                   radius={[6, 6, 2, 2]}
                   maxBarSize={34}
                 />

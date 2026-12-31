@@ -2,7 +2,7 @@
 
 **A financial command center for gig workers** that turns shift-level earnings, tips, mileage, fuel, and time into a clearer estimate of take-home pay.
 
-[![Next.js 16](https://img.shields.io/badge/Next.js-16-000000?logo=nextdotjs)](https://nextjs.org/) [![TypeScript](https://img.shields.io/badge/TypeScript-5-3178C6?logo=typescript&logoColor=white)](https://www.typescriptlang.org/) [![Supabase](https://img.shields.io/badge/Supabase-Postgres%20%2B%20Auth-3FCF8E?logo=supabase&logoColor=white)](https://supabase.com/) [![Tests](https://img.shields.io/badge/tests-76%20passing-2ea44f)](#testing)
+[![Next.js 16](https://img.shields.io/badge/Next.js-16-000000?logo=nextdotjs)](https://nextjs.org/) [![TypeScript](https://img.shields.io/badge/TypeScript-5-3178C6?logo=typescript&logoColor=white)](https://www.typescriptlang.org/) [![Supabase](https://img.shields.io/badge/Supabase-Postgres%20%2B%20Auth-3FCF8E?logo=supabase&logoColor=white)](https://supabase.com/) [![Tests](https://img.shields.io/badge/tests-82%20passing-2ea44f)](#testing)
 
 **[Live Demo](https://gigmate-six.vercel.app)**
 
@@ -106,13 +106,14 @@ The test command runs TypeScript tests directly with Node’s built-in test runn
 pnpm test
 ```
 
-The current suite contains **76 passing tests** across seven test files. It covers:
+The current suite contains **82 passing tests** across eight test files. It covers:
 
 - financial formulas, cent rounding, aggregation, invalid values, negative outcomes, and duration/hourly-rate behavior;
 - local/UTC conversions, Monday-based weeks, half-open ranges, adjacent boundaries, months, and recent-day windows;
 - entry and settings validation, including dates, numeric inputs, overnight work, and tax-rate limits;
 - weekly aggregation, best-day grouping, fallback settings, email labels, and consistency with the financial engine;
 - CSV escaping, formula-injection mitigation, calculated columns, and default settings;
+- paginated reads that return every row past Supabase's per-request limit;
 - cron authorization, including missing/wrong secrets and rejection of query-string credentials;
 - auth callback redirect handling for internal, external, protocol-relative, script, data, and malformed destinations.
 

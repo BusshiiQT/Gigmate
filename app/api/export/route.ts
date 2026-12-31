@@ -5,6 +5,7 @@ import {
   type ExportEntry,
   type ExportSettings,
 } from "@/lib/csv";
+import { fetchAllRows } from "@/lib/pagination";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -47,13 +48,17 @@ export async function GET(req: Request) {
   }
 
   // Fetch the user's rows with RLS
-  const { data: rows, error: entriesError } = await supabase
-    .from("entries")
-    .select(
-      "id, platform, started_at, ended_at, gross_cents, tips_cents, miles, fuel_cost_cents, notes"
-    )
-    .eq("user_id", user.id)
-    .order("started_at", { ascending: false });
+  const { data: rows, error: entriesError } = await fetchAllRows((from, to) =>
+    supabase
+      .from("entries")
+      .select(
+        "id, platform, started_at, ended_at, gross_cents, tips_cents, miles, fuel_cost_cents, notes"
+      )
+      .eq("user_id", user.id)
+      .order("started_at", { ascending: false })
+      .order("id")
+      .range(from, to)
+  );
 
   if (entriesError) {
     return NextResponse.json(
@@ -78,7 +83,7 @@ export async function GET(req: Request) {
   let csv: string;
   try {
     csv = buildEntryExportCsv(
-      (rows ?? []) as ExportEntry[],
+      rows as ExportEntry[],
       (settingsData ?? null) as ExportSettings
     );
   } catch (error: unknown) {
